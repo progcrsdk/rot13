@@ -1,0 +1,315 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Письмо для тебя</title>
+<style>
+:root{color-scheme:dark;--bg:#080305;--ink:#e9e0cc}
+html,body{margin:0;height:100%;background:var(--bg);overflow:hidden}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
+button{position:fixed;left:50%;bottom:calc(18px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:none;border:1px solid #e9e0cc55;color:var(--ink);border-radius:30px;padding:9px 22px;font:15px Georgia,serif}
+button[hidden]{display:none}
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="Конверт раскрывается и превращается в розу"></canvas>
+<button id="again" hidden>Посмотреть ещё раз</button>
+<script>
+// ===== ЗДЕСЬ МОЖНО ПОМЕНЯТЬ ТЕКСТ =====
+const TEXT = ["Из всех дней", "мой самый любимый —", "тот, когда мы", "познакомились."];
+// Фразы, из которых состоят конверт, сердце и роза
+const PHRASE = "Для красивой девочки ♥ Je t’aime ♥ 我爱你 ♥ 愛してる ♥ I love you ♥ Te amo ♥ Ich liebe dich ♥ Ti amo ♥ 사랑해 ♥ nsgre fbzr gvzr v'yy xvyy zlfrys ROT13 ♥ いくつかの時間の後、私は自分自身を殺すでしょう ♥";
+const LINE = PHRASE;
+const WORDS = ["Для красивой девочки","Je t’aime","我爱你","愛してる","I love you","Te amo","nsgre fbzr gvzr v'yy xvyy zlfrys ROT13","いくつかの時間の後、私は自分自身を殺すでしょう","♥"];
+const LETTERS = PHRASE.replace(/ /g,'');
+const cv = document.getElementById('c'), main = cv.getContext('2d'), btn = document.getElementById('again');
+let g = main;
+let W, H, S, D;
+function resize(){
+  D = Math.min(devicePixelRatio||1, 1.75); W = innerWidth; H = innerHeight;
+  cv.width = W*D; cv.height = H*D; S = Math.min(W/340, H/640);
+}
+addEventListener('resize', resize); resize();
+
+const R = Math.random, TAU = Math.PI*2;
+const clamp = x => Math.max(0, Math.min(1, x));
+const ease = x => (x = clamp(x), x*x*(3-2*x));
+const mix = (a,b,t) => a+(b-a)*t;
+const cache = new Map();
+function glyph(ch, color, x, y, s){
+  const k = ch+color; let c = cache.get(k);
+  if(!c){
+    c = document.createElement('canvas'); c.width = c.height = 24;
+    const q = c.getContext('2d'); q.fillStyle = color; q.font = 'bold 23px monospace';
+    q.textAlign = 'center'; q.textBaseline = 'middle'; q.fillText(ch,12,13); cache.set(k,c);
+  }
+  g.drawImage(c, x-s/2, y-s/2, s, s);
+}
+const ch = i => LETTERS[i % LETTERS.length];
+const CREAM = ['#5d564b','#8b8373','#b7ae9a','#ddd4bf','#fff8e6'];
+const RED = ['#3d0511','#690a1f','#99102e','#c51c43','#ee456a','#ffb3c0'];
+const pick = (a,v) => a[Math.round(clamp(v)*(a.length-1))];
+
+// светлая бумага конверта, исписанная фразами
+function paper(base, ink){
+  const c=document.createElement('canvas'); c.width=960; c.height=640;
+  const q=c.getContext('2d'); q.scale(4,4); q.fillStyle=base; q.fillRect(0,0,240,160);
+  q.fillStyle=ink; q.font='5px Georgia,serif';
+  for(let y=5,i=0;y<164;y+=5.6,i++) q.fillText(LINE.repeat(3), -((i*37)%190), y);
+  return c;
+}
+const BACK=paper('#cbbd9f','#6f5d46'), FRONT=paper('#eee4cd','#776449'), FLAP=paper('#f7eedb','#80684a');
+const env = [];
+for(let y=-76;y<=76;y+=6) for(let x=-116;x<=116;x+=6) env.push({x,y});
+
+// сердце
+const heart = [];
+for(let y=-30,i=0;y<=32;y+=3) for(let x=-36;x<=36;x+=3,i++){
+  const u=x/30, v=-(y-3)/28;
+  const f=(u*u+v*v-1)**3-u*u*v*v*v;
+  if(f<=0) heart.push({x,y,ch:ch(i),edge:f>-.06,left:x<((Math.floor((y+30)/9)%2)?4:-4),
+    a:Math.atan2(y,x)+R()-.5, sp:50+R()*190});
+}
+const burst = Array.from({length:110},(_,i)=>({a:R()*TAU,sp:70+R()*320,w:WORDS[i%WORDS.length],c:R()<.6?pick(RED,.5+R()*.5):pick(CREAM,.6+R()*.4)}));
+
+// бутон: компактная чаша из 6 вложенных слоёв (w=0 — спираль в центре)
+const LAYERS=[ // число лепестков, радиус, высота, полуширина
+  [4,9,68,1.6],[4,18,72,1.35],[4,29,70,1.12],[5,41,64,.9],[5,55,54,.86],[5,68,43,.82]];
+const rose = LAYERS.flatMap(([n,rad,hgt,half],w)=>Array.from({length:n},(_,i)=>({
+  w, rad:rad*(.93+R()*.14), hgt:hgt*(.92+R()*.14), half, k:w/5,
+  a:i/n*TAU+w*2.4+(R()-.5)*.3, droop:w===5&&(i===1||i===2)?1:0 })));
+// рваная волнистая кромка
+const tipU=(v,p)=>1-.15*v*v-.06*Math.abs(Math.sin(v*5+p.a*3))+.025*Math.sin(v*13+p.a);
+function rosePoint(p,u,v,o){
+  const {w,k}=p, t=ease(o*1.5-(1-k)*.5);
+  const front=Math.max(0,Math.sin(p.a));
+  const half=mix(1.25,p.half,t)*(.4+.6*Math.min(1,u*2.2))*(1-.2*u**4);
+  const ang=p.a+v*half+(1-t)*u*1.1+(w<2?u*1.7:0);   // центр закручен спиралью
+  const lip=clamp((u-.7)/.3)**2;
+  const rc=3+(9+29*k)*Math.sin(u*2.2), hc=u*(82-9*k)-v*v*u*7;
+  const ro=3+p.rad*Math.sin(u*1.75)**.8+(w>2?lip*(w-2)*3:0)+p.droop*lip*7;
+  const ho=p.hgt*u**1.25*(w>1?1-.24*front:1)+9*v*v*u*(1-lip)
+          -(w>2?lip*(w-2)*5:0)-p.droop*u*u*24;
+  const wave=Math.sin(v*7+p.a*4)*2.2*u**3*k;
+  const r=mix(rc,ro,t)+wave, h=mix(hc,ho,t)+wave*.6;
+  const x=Math.cos(ang)*r, z=Math.sin(ang)*r, c=Math.cos(.3), n=Math.sin(.3);
+  return {x, y:(-h*c+z*n)*mix(1,.82,t), d:z*c+h*n, ang, h};
+}
+// 24 оттенка от почти чёрного бордо до розового
+const STOPS=[[12,0,4],[38,2,11],[73,5,22],[112,13,39],[158,34,62]];
+const SHADES=Array.from({length:24},(_,i)=>{
+  const x=i/23*4, j=Math.min(3,Math.floor(x));
+  return 'rgb('+STOPS[j].map((c,n)=>Math.round(mix(c,STOPS[j+1][n],x-j)))+')';
+});
+
+// тонкий стебель и мелкие листья из плотных глифов
+const stemX = y => Math.sin(y/95)*9;
+const greens=[];
+const leaves=[[120,3.55,58],[120,4.15,36],[120,2.85,38],[188,-.4,64],[188,-1.05,40],[188,.4,39]].map(([y,ang,len],n)=>{
+  len*=.52; const sx=stemX(y), side=ang>1.6?-1:1;
+  const bx=sx+side*(n%3?10:14)+(n%3?Math.cos(ang)*7:0), by=y-6+(n%3?Math.sin(ang)*10:0);
+  const pt=(a,b)=>{
+    const off=b*Math.sin(Math.PI*a)**.75*len*.32;
+    return [bx+Math.cos(ang)*a*len-Math.sin(ang)*off, by+Math.sin(ang)*a*len+Math.cos(ang)*off];
+  };
+  const edge=[];
+  for(let i=0;i<=20;i++) edge.push(pt(i/20,1));
+  for(let i=20;i>=0;i--) edge.push(pt(i/20,-1));
+  for(let a=.05;a<.97;a+=2.8/len) for(let b=-.9;b<=.9;b+=.2){
+    const [x,y2]=pt(a,b);
+    greens.push({x,y:y2,c:Math.abs(b)<.11?'#41693a':b<0?'#2a4f2a':'#193820'});
+  }
+  return {edge,base:[bx,by],from:[sx,y]};
+});
+for(let y=6;y<282;y+=3) for(const dx of [-1.2,1.2]) greens.push({x:stemX(y)+dx,y,c:dx<0?'#3b6436':'#204624'});
+greens.forEach((q,i)=>{q.ch=ch(i);q.delay=R()*.35;q.sw=(R()-.5)*160;});
+// плотная сетка глифов с шагом около 3 px
+const petalChars=rose.map(p=>{
+  const list=[];
+  const rows=Math.ceil(Math.hypot(p.rad,p.hgt)*1.15/3.1), wide=2*p.half*(p.rad+5);
+  const cols=Math.max(7,Math.ceil(wide/3.1));
+  for(let i=1;i<=rows;i++) for(let j=0;j<cols;j++){
+    const v=j/(cols-1)*2-1;
+    list.push({u:i/rows*tipU(v,p), v, rim:i>=rows-1?.14:0,
+      ch:ch(i*7+j), delay:R()*.35, sw:(R()-.5)*160});
+  }
+  return list;
+});
+
+// фон
+const fall = Array.from({length:30},(_,i)=>({side:i%2,x:R(),y:R(),s:4+R()*7,sp:.035+R()*.06,ph:R()*TAU}));
+const stars = Array.from({length:80},()=>({x:R(),y:R(),ph:R()*TAU,s:.5+R()*1.3}));
+function background(t){
+  g.fillStyle='#080305'; g.fillRect(0,0,W,H);
+  for(const s of stars){
+    g.globalAlpha=.1+.8*Math.max(0,Math.sin(t*1.7+s.ph))**3; g.fillStyle='#ffe9c4';
+    g.beginPath(); g.arc(s.x*W,s.y*H,s.s,0,TAU); g.fill();
+  }
+  for(const p of fall){
+    const y=((p.y+t*p.sp)%1.1-.05)*H;
+    const x=(p.side? .68+p.x*.32 : p.x*.32)*W + Math.sin(t+p.ph)*18;
+    g.save(); g.translate(x,y); g.rotate(t*.8+p.ph); g.scale(1,.35+.65*Math.abs(Math.cos(t*1.3+p.ph)));
+    g.globalAlpha=.35+p.s/22; g.fillStyle=p.s>7?'#99102e':'#690a1f';
+    g.beginPath(); g.moveTo(0,p.s);
+    g.bezierCurveTo(-p.s*1.4,0,-p.s*.6,-p.s,0,-p.s*.6);
+    g.bezierCurveTo(p.s*.6,-p.s,p.s*1.4,0,0,p.s); g.fill(); g.restore();
+  }
+  g.globalAlpha=1;
+}
+
+function poly(pts){ g.beginPath(); pts.forEach(([x,y],i)=>i?g.lineTo(x,y):g.moveTo(x,y)); g.closePath(); }
+function paperShape(tex,pts){
+  g.save(); poly(pts); g.clip(); g.drawImage(tex,-120,-80,240,160); g.restore();
+  poly(pts); g.strokeStyle='#9d8763'; g.lineWidth=.9; g.stroke();
+}
+function drawEnvelope(t){
+  const open=ease((t-6)/1.4), slide=ease((t-7.4)/2.2), flapS=1-2*open;
+  const flap=()=>{ g.save(); g.translate(0,-80); g.scale(1,flapS||.01); g.translate(0,80);
+    paperShape(flapS<0?BACK:FLAP,[[-120,-80],[120,-80],[0,12]]); g.restore(); };
+  paperShape(BACK,[[-120,-80],[120,-80],[120,80],[-120,80]]);
+  if(flapS<0) flap();
+  if(t>6.9){
+    const cy=mix(8,-75,slide);   // записка выезжает только наполовину
+    g.fillStyle='#fffaf0'; g.fillRect(-108,cy-66,216,132);
+    g.strokeStyle='#99102e'; g.lineWidth=.8; g.strokeRect(-103,cy-61,206,122);
+    g.font='italic 15px Georgia,serif'; g.textAlign='center'; g.textBaseline='middle';
+    TEXT.forEach((s,i)=>{ g.fillStyle=i===TEXT.length-1?'#99102e':'#2b2220'; g.fillText(s,0,cy-44+i*22,188); });
+  }
+  paperShape(FRONT,[[-120,-80],[0,12],[120,-80],[120,80],[-120,80]]);
+  g.beginPath(); g.moveTo(-120,80); g.lineTo(0,30); g.lineTo(120,80); g.stroke();
+  if(flapS>=0) flap();
+}
+function drawHeart(t){
+  const tear=ease((t-4)/1), boom=t-5.1;
+  if(boom>1.6) return;
+  const beat=1+.04*Math.max(0,Math.sin(t*5))*(t<4);
+  const shine=((t*.65)%1.6)*120-70;
+  for(const p of heart){
+    const side=p.left?-1:1;
+    const ang=side*tear*.33, dy0=p.y-30;
+    let x=p.x*Math.cos(ang)-dy0*Math.sin(ang)+side*tear*7;
+    let y=p.x*Math.sin(ang)+dy0*Math.cos(ang)+30;
+    if(boom>0){ const d=p.sp*(1-Math.exp(-boom*2.5))/1.2; x+=Math.cos(p.a)*d; y+=Math.sin(p.a)*d; }
+    const gl=Math.max(0,1-Math.abs(p.x+p.y*.5-shine)/15);
+    g.globalAlpha=1-clamp(boom/1.6);
+    glyph(boom>0?p.ch:'█', pick(RED,(p.edge?.25:.5)-p.y/150+gl*.6), x*beat, y*beat+8, boom>0?6:4.6);
+    if(boom<=0 && (p.x+p.y)%2) glyph(p.ch, pick(RED,.65+gl*.4), x*beat, y*beat+8, 4);
+  }
+  g.globalAlpha=1;
+}
+function drawBurst(t){
+  const b=t-5.1; if(b<0||b>2) return;
+  g.globalAlpha=1-b/2; g.font='italic 8px Georgia,serif'; g.textAlign='center';
+  for(const p of burst){ const d=p.sp*(1-Math.exp(-b*2))*.8; g.fillStyle=p.c; g.fillText(p.w,Math.cos(p.a)*d,Math.sin(p.a)*d+8); }
+  g.globalAlpha=1;
+}
+function fly(q,i,x,y,color,morph,size=4.3,fade=1){
+  const m=ease((morph-q.delay)/.65);
+  if(m<1){
+    const from=env[(i*7)%env.length], w=Math.sin(m*Math.PI)*q.sw;
+    // исходные точки заданы в координатах экрана, поэтому +95
+    x=mix(from.x,x,m)+w; y=mix(from.y+95-(i%3?0:90),y,m)+w*.4;
+    g.globalAlpha=clamp(morph*5)*fade;
+  } else g.globalAlpha=fade;
+  glyph(q.ch, m<.45?'#eee4cd':color, x, y, m<1?5:size);
+  g.globalAlpha=1;
+}
+function drawGreen(solid){
+  g.globalAlpha=solid; g.lineCap='round';
+  const line=(pts,c,w)=>{ g.beginPath(); pts.forEach(([x,y],i)=>i?g.lineTo(x,y):g.moveTo(x,y)); g.strokeStyle=c; g.lineWidth=w; g.stroke(); };
+  const stem=[]; for(let y=2;y<=282;y+=8) stem.push([stemX(y),y]);
+  line(stem,'#0d2413',4.5);
+  for(const [y,s] of [[70,1],[98,-1],[152,1],[225,-1],[250,1]]){
+    const x=stemX(y); g.fillStyle='#1c3a20'; poly([[x,y-3],[x+s*5,y-5],[x,y+1]]); g.fill();
+  }
+  for(const l of leaves){
+    g.beginPath(); g.moveTo(...l.from); g.quadraticCurveTo(l.from[0],l.base[1]+3,...l.base);
+    g.strokeStyle='#17331c'; g.lineWidth=.9; g.stroke();
+    poly(l.edge); g.fillStyle='#0b1c10'; g.fill();
+  }
+  g.globalAlpha=1;
+}
+function paintPetals(open){
+  const order=rose.map((p,i)=>({p,i,d:rosePoint(p,.65,0,open).d})).sort((a,b)=>a.d-b.d);
+  for(const {p,i} of order){
+    const pts=[], add=(u,v)=>{const q=rosePoint(p,u,v,open); pts.push([q.x,q.y]);};
+    for(let j=0;j<=8;j++) add(j/8*tipU(-1,p),-1);
+    for(let j=1;j<24;j++) add(tipU(j/12-1,p),j/12-1);
+    for(let j=8;j>=0;j--) add(j/8*tipU(1,p),1);
+    // тёмная щель вокруг лепестка и плотная подложка
+    g.globalAlpha=.8; poly(pts); g.strokeStyle='#050001'; g.lineWidth=2.6; g.stroke();
+    g.globalAlpha=1; g.fillStyle=p.w<2?'#100104':'#220309'; g.fill(); g.globalAlpha=1;
+    for(const q of petalChars[i]){
+      const s=rosePoint(p,q.u,q.v,open);
+      // свет сверху, тень снизу, тёмный центр
+      const light=.06+.36*q.u**1.6+q.rim+.2*clamp(s.h/70)+.09*p.k
+        +.09*Math.cos(s.ang-3.9)-.1*q.v*q.v-(p.w<2?.2:0);
+      glyph(q.ch,pick(SHADES,light),s.x,s.y,4.2);
+    }
+  }
+}
+// готовые кадры: каждая картинка рисуется один раз, потом только копируется
+const STEPS=44;
+let frames=[], stemLayer=null, bakedScale=0;
+function layer(x,y,w,h,paint){
+  const c=document.createElement('canvas'), k=D*S;
+  c.width=Math.ceil(w*k); c.height=Math.ceil(h*k);
+  const keep=g; g=c.getContext('2d'); g.setTransform(k,0,0,k,-x*k,-y*k); paint(); g=keep;
+  return {c,x,y,w,h};
+}
+const put=(l,alpha=1)=>{ g.globalAlpha=alpha; g.drawImage(l.c,l.x,l.y,l.w,l.h); g.globalAlpha=1; };
+const bloom = i => frames[i] || (frames[i]=layer(-105,-105,210,165,()=>paintPetals(i/STEPS)));
+const greenery = () => stemLayer || (stemLayer=layer(-70,-5,140,295,()=>{
+  drawGreen(1); greens.forEach(q=>glyph(q.ch,q.c,q.x,q.y,3.1));
+}));
+// во время превращения летит только каждый третий символ бутона
+const flyers=rose.flatMap((p,i)=>petalChars[i].filter((_,j)=>j%3===0).map(q=>{
+  const s=rosePoint(p,q.u,q.v,0);
+  return {q,x:s.x,y:s.y,c:pick(SHADES,.2+.45*q.u)};
+}));
+let tick=0;
+function prepare(){
+  if(bakedScale!==D*S){ bakedScale=D*S; frames=[]; stemLayer=null; }
+  if(++tick%5) return;
+  if(!stemLayer){ greenery(); return; }
+  for(let i=0;i<=STEPS;i++) if(!frames[i]){ bloom(i); return; }
+}
+function drawRose(t){
+  const morph=(t-15)/3.8, open=ease((t-22)/5.5), solid=ease((morph-.75)/.45);
+  g.save(); g.translate(0,-95); g.rotate(Math.sin(t*.9)*.012);
+  if(solid>0){
+    put(greenery(),solid);
+    const x=open*STEPS, i=Math.floor(x);
+    put(bloom(i),solid);
+    if(x>i) put(bloom(i+1),x-i);
+  }
+  if(solid<1){
+    greens.forEach((q,i)=>fly(q,i,q.x,q.y,q.c,morph,3.1,1-solid));
+    flyers.forEach((f,i)=>fly(f.q,i,f.x,f.y,f.c,morph,5,1-solid));
+  }
+  g.restore();
+}
+
+let start=performance.now();
+btn.onclick=()=>{ start=performance.now(); btn.hidden=true; };
+function frame(now){
+  const t=(now-start)/1000;
+  g.setTransform(D,0,0,D,0,0); background(now/1000);
+  g.setTransform(D*S,0,0,D*S,D*W/2,D*(H/2+55*S));
+  if(t<15.8){
+    g.save(); g.globalAlpha=1;
+    if(t<15.3) drawEnvelope(t);
+    g.restore();
+    if(t>15){ g.fillStyle=`rgba(8,3,5,${clamp((t-15)/.3)})`; g.fillRect(-170,-225,340,320); }
+    drawHeart(t); drawBurst(t);
+  }
+  if(t>15) drawRose(t);
+  if(t<15) prepare();
+  if(t>28) btn.hidden=false;
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
